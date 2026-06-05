@@ -1,0 +1,6 @@
+patchright==1.60.1
+playwright==1.60.0
+camoufox>=0.4.11
+httpx==0.28.1
+pydub==0.25.1
+SpeechRecognition==3.14.1

@@ -1,0 +1,19 @@
+venv/
+__pycache__/
+*.pyc
+.env
+screenshots/
+survey_responses.json
+run_metadata.json
+*.png
+*.html
+scout_qualtrics.py
+
+# Cloned reference repos (not needed to run the agent)
+GoogleRecaptchaBypass/
+Turnstile-Solver/
+ai-captcha-bypass/
+browsers-benchmark/
+camofox-browser/
+hcaptcha-solver/
+playwright-bot-bypass/
