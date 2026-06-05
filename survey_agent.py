@@ -256,7 +256,7 @@ Your previous survey answers (stay consistent):
 
 RULES:
 {type_instructions}
-- If you see an attention check or trap question (e.g. "please select X", "choose the second option", "select strongly agree"), follow the instruction. But don't be weirdly perfect about it. A real person reads the whole question first, might re-read part of it, then picks the answer. Just pick the right answer.
+- If you see an attention check or trap question, follow the instruction exactly. Just pick the right answer.
 - Never explain your reasoning. Just answer.
 - Never mention AI, bots, or that you are automated.
 - If asked about your survey experience, answer as a real human taking a survey on their laptop.
@@ -387,7 +387,7 @@ async def human_click(page, locator):
 async def reading_delay(text: str):
     words = len(text.split())
     wpm = random.gauss(400, 50)
-    seconds = max(0.3, min(8.0, words / wpm * 60))  # cap at 8s — no one reads consent text for 60s
+    seconds = max(0.3, min(8.0, words / wpm * 60))
     await asyncio.sleep(seconds)
 
 
@@ -1335,7 +1335,7 @@ async def try_handle_consent_page(page):
                     print(f"  [clicked consent radio: '{label_text[:60]}']")
                     return True
 
-        # Strategy 3: Click any unchecked checkbox on a consent page (e.g. "I have read and agree")
+        # Strategy 3: Click any unchecked checkbox on a consent page
         checkboxes = page.locator("section input[type='checkbox']")
         cb_count = await checkboxes.count()
         if cb_count == 1:
@@ -1820,14 +1820,14 @@ async def handle_slider(page, section_id, answer, slider_range):
         for r in rows[:3]:
             print(f"    row: label='{r.get('label', '')[:40]}' naId='{r.get('naId', '')}'")
 
-        # Parse LLM answer: expect "Brand | number" or "Brand | NA" per line
+        # Parse LLM answer: expect "label | number" per line
         row_values = {}
         for line in answer.split("\n"):
             if "|" in line:
                 parts = line.split("|", 1)
-                brand = parts[0].strip().lower()
+                row_label = parts[0].strip().lower()
                 val = parts[1].strip().lower()
-                row_values[brand] = val
+                row_values[row_label] = val
             elif re.search(r'\d+', line):
                 num = re.search(r'\d+', line).group()
                 row_values["_default"] = num
@@ -1847,7 +1847,7 @@ async def handle_slider(page, section_id, answer, slider_range):
                 # Fuzzy match: either label contains the AI label or vice versa
                 if ai_label in label or label in ai_label or (len(ai_label) > 3 and any(w in label for w in ai_label.split())):
                     if ai_val == "na" or ai_val == "n/a":
-                        # NA checkboxes are unreliable — always use a neutral slider value instead
+                        # Use a neutral slider value instead of NA
                         target_val = random.randint(s_min + 1, max(s_min + 2, (s_min + s_max) // 2))
                         print(f"  [slider NA→neutral: {row['label'][:30]} → {target_val}]")
                         break
