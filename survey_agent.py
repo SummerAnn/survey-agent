@@ -1,6 +1,6 @@
 """
-Qualtrics Survey Agent
-Completes Qualtrics surveys end-to-end with human-like behavior.
+Survey Agent
+Completes web surveys end-to-end with human-like behavior.
 
 Usage:
     python survey_agent.py <survey_url>
@@ -292,8 +292,8 @@ def _get_answer_sync(question_text: str, question_type: str, options: list[str] 
     if slider_range:
         type_map["slider"] = f"This is a slider ({slider_range['min']} to {slider_range['max']}). Respond with ONLY a number."
     elif options:
-        # Multi-row slider (e.g., rate each brand). Options = row labels.
-        type_map["slider"] = "This is a slider/rating question with multiple items. For each item, write: item name | number. ALWAYS give a number, never use NA. If you haven't heard of a brand, give a neutral rating like 3 or 4. One per line."
+        # Multi-row slider. Options = row labels.
+        type_map["slider"] = "This is a slider/rating question with multiple items. For each item, write: item name | number. ALWAYS give a number, never use NA. If unsure, give a neutral rating like 3 or 4. One per line."
     else:
         type_map["slider"] = "This is a slider question. If there are multiple items to rate, write: item name | number per line. ALWAYS give a number. Otherwise respond with ONLY a number."
     type_instructions = type_map.get(question_type, "Answer this question naturally and directly.")
@@ -515,7 +515,7 @@ async def dismiss_modals(page):
     except Exception:
         pass
     try:
-        # Qualtrics session modals, cookie banners, etc.
+        # Dismiss modals or cookie banners
         modal_buttons = page.locator(
             "button:has-text('OK'), button:has-text('Continue'), "
             "button:has-text('Accept'), button:has-text('Got it'), "
@@ -542,7 +542,7 @@ async def dismiss_modals(page):
 
 async def _click_next_after_captcha(page):
     """After solving a CAPTCHA, click the Next/arrow button to advance past the CAPTCHA page.
-    Uses AJAX-aware body text change detection since Qualtrics doesn't do full page reloads."""
+    Uses AJAX-aware body text change detection for single-page-app surveys."""
     try:
         _nb = page.locator("#NextButton, #next-button, input[type='submit']")
         if await _nb.count() > 0:
@@ -691,7 +691,7 @@ def _tile_contains_object(tile_b64: str, object_name: str) -> bool:
 
 async def _solve_recaptcha_image_grid(page, challenge_frame, recaptcha_frame) -> bool:
     """Solve reCAPTCHA v2 image grid challenges using vision LLM.
-    Inspired by ai-captcha-bypass: screenshot instruction + each tile, ask LLM to classify."""
+    Screenshot instruction + each tile, ask LLM to classify."""
 
     MAX_ROUNDS = 5
 
@@ -838,11 +838,10 @@ async def solve_recaptcha(page) -> bool:
         return True
 
     # Challenge appeared — try audio first, then fall back to image grid
-    # Use .last because after reload there can be 2 challenge iframes (old + new)
     challenge_frame = page.frame_locator("iframe[title*='recaptcha challenge']").last
     audio_failed = False
 
-    # ── Attempt 1: Audio challenge ──
+    # Audio challenge
     try:
         audio_btn = challenge_frame.locator("#recaptcha-audio-button")
         await audio_btn.wait_for(timeout=5000)
@@ -884,7 +883,7 @@ async def solve_recaptcha(page) -> bool:
         print("  [reCAPTCHA: no audio button, trying image grid directly]")
         audio_failed = True
 
-    # ── Attempt 2: Vision-based image grid ──
+    # Vision-based image grid fallback
     if audio_failed:
         # Switch back to image challenge if we're on audio
         try:
@@ -1069,7 +1068,7 @@ async def solve_captchas(page) -> bool:
     if _captcha_fail_count >= 3:
         print(f"  [skipping CAPTCHA solve — already failed {_captcha_fail_count} times]")
         return True  # Pretend solved so the flow continues
-    # Wait for Qualtrics body to become active (Inactive class blocks clicks)
+    # Wait for page body to become active
     try:
         for _wi in range(10):
             body_cls = await page.evaluate("() => document.body.className || ''")
@@ -1093,15 +1092,14 @@ async def solve_captchas(page) -> bool:
     return result
 
 
-# ── Qualtrics Page Parser ────────────────────────────────────────────────────
+# ── Page Parser ──────────────────────────────────────────────────────────────
 
 async def parse_qualtrics_page(page):
-    """Parse all questions on the current Qualtrics page.
-    Handles both real Qualtrics DOM (div.QuestionOuter) and test server format (section.question)."""
+    """Parse all questions on the current survey page."""
     return await page.evaluate("""() => {
         const questions = [];
 
-        // Find question containers: real Qualtrics uses div.QuestionOuter, test server uses section.question
+        // Find question containers
         const containers = document.querySelectorAll('.QuestionOuter, section.question');
 
         containers.forEach(section => {
@@ -1111,7 +1109,7 @@ async def parse_qualtrics_page(page):
             const cls = ' ' + section.className.toUpperCase() + ' ';
 
             // ── Type detection ──
-            // Real Qualtrics: classes like MC, TE, Slider, Matrix, RO (rank order), DB, DD
+            // Detect question type from CSS classes
             // Test server: classes like mc, te, slider, matrix, rank, db, dd
             q.type = 'unknown';
             if (cls.includes(' MC ')) q.type = 'mc';
@@ -1121,26 +1119,26 @@ async def parse_qualtrics_page(page):
             else if (cls.includes(' RO ') || cls.includes(' RANK ')) q.type = 'rank';
             else if (cls.includes(' DB ')) q.type = 'db';
             else if (cls.includes(' DD ')) q.type = 'dropdown';
-            else if (cls.includes(' META ')) q.type = 'db';  // Qualtrics Meta = descriptive block
-            else if (cls.includes(' TIMING ')) q.type = 'db';  // Qualtrics Timing = hidden timer
+            else if (cls.includes(' META ')) q.type = 'db';
+            else if (cls.includes(' TIMING ')) q.type = 'db';
 
             // Check for checkbox (MC with checkboxes)
             if (q.type === 'mc' && section.querySelector('input[type="checkbox"]')) {
                 q.type = 'checkbox';
             }
-            // Qualtrics uses MultipleAnswer class for checkboxes
+            // Detect checkboxes vs radio
             if (q.type === 'mc' && section.querySelector('.MultipleAnswer, .MultiAnswer')) {
                 q.type = 'checkbox';
             }
 
             // ── Question text ──
-            // Real Qualtrics: .QuestionText, Test server: .question-display
+            // Extract question text
             const display = section.querySelector('.QuestionText, .question-display');
             q.text = display ? display.textContent.trim() : '';
 
             // ── MC / checkbox options ──
             q.options = [];
-            // Real Qualtrics: li.Selection inside ul.ChoiceStructure
+            // Extract answer options
             // Horizontal scale (SAVR): labels inside .ScaleSection or .ChoiceStructure without li
             // Test server: div.choice
             let choiceEls = section.querySelectorAll('li.Selection, div.choice, .ChoiceRow');
@@ -1164,7 +1162,7 @@ async def parse_qualtrics_page(page):
                 });
             }
             choiceEls.forEach(choiceEl => {
-                // Real Qualtrics: label.SingleAnswer or label.MultipleAnswer or span.LabelWrapper
+                // Get label text from various possible elements
                 // Test server: .choice-label or .choice-content
                 const labelText = choiceEl.querySelector(
                     'label.SingleAnswer, label.MultipleAnswer, .LabelWrapper label, ' +
@@ -1192,7 +1190,7 @@ async def parse_qualtrics_page(page):
             q.hasImage = !!section.querySelector('img:not([src*="logo"]):not([width="1"])');
 
             // ── Slider info ──
-            // Real Qualtrics: uses different slider markup
+            // Detect slider range
             const sliderMin = section.querySelector('.slider-min, .MinLabel, .track-min');
             const sliderMax = section.querySelector('.slider-max, .MaxLabel, .track-max');
             if (sliderMin && sliderMax) {
@@ -1201,11 +1199,11 @@ async def parse_qualtrics_page(page):
                     max: parseInt(sliderMax.textContent.trim()) || 100
                 };
             }
-            // Qualtrics multi-row sliders: extract row labels (brand names)
+            // Multi-row sliders: extract row labels
             // These have tracks (.track, [class*="track"]) with labels
             q.sliderRows = [];
             if (q.type === 'slider') {
-                // Try many possible label selectors (Qualtrics varies across survey versions)
+                // Try many possible label selectors
                 const sliderLabelSels = '.Statement, .statement, .LeftLabel, .RowLabel, .BrandLabel, .SliderStatement, .ChoiceDescription, .slider-label';
                 section.querySelectorAll(sliderLabelSels).forEach(el => {
                     const t = el.textContent.trim();
@@ -1231,7 +1229,7 @@ async def parse_qualtrics_page(page):
             }
 
             // Matrix: rows and columns
-            // Real Qualtrics: .ChoiceRow for rows, .Scale th headers for columns
+            // Extract matrix rows and column headers
             q.matrixRows = [];
             q.matrixCols = [];
             section.querySelectorAll('.choice-header, .statement, .ChoiceRow .RowLabel, .LeftLabel').forEach(el => {
@@ -1253,7 +1251,7 @@ async def parse_qualtrics_page(page):
             });
 
             // Rank items
-            // Real Qualtrics: .RankItem or sortable list items
+            // Extract rank order items
             q.rankItems = [];
             section.querySelectorAll('.rank-item, .draggable-choice, .RankItem, .SortableChoice').forEach(el => {
                 const t = el.textContent.trim();
@@ -1362,10 +1360,7 @@ def _section(page, section_id):
 
 async def _click_choice(page, choice_el):
     """Click a choice element reliably — targets a VISIBLE label, falls back to input."""
-    # Prefer visible text labels — NOT label.q-radio which is aria-hidden on real Qualtrics
-    # Real Qualtrics: label.SingleAnswer or label.MultipleAnswer (visible text)
-    #   label.q-radio is the hidden custom radio indicator — skip it
-    # Test server: .choice-label, .choice-content, or plain label
+    # Target visible text labels, not hidden indicator elements
     label_selectors = [
         "label.SingleAnswer",
         "label.MultipleAnswer",
@@ -1405,7 +1400,7 @@ async def _click_choice(page, choice_el):
 
 
 def _choices(section):
-    """Locate choice elements — handles both real Qualtrics (li.Selection) and test server (div.choice)."""
+    """Locate choice elements in a question section."""
     return section.locator("li.Selection, div.choice, .ChoiceRow")
 
 
@@ -1547,7 +1542,7 @@ async def handle_checkbox(page, section_id, answer):
 async def handle_text(page, section_id, answer):
     section = _section(page, section_id)
 
-    # Check for multiple text inputs (e.g., Calories/Carbs/Fat/Protein fields)
+    # Check for multiple text inputs
     all_inputs = section.locator("textarea, input[type='text'], input.InputText")
     input_count = await all_inputs.count()
 
@@ -1620,15 +1615,13 @@ async def handle_text(page, section_id, answer):
 async def handle_slider(page, section_id, answer, slider_range):
     section = _section(page, section_id)
 
-    # ── Qualtrics multi-row slider (e.g., rate each brand 1-7 with NA) ──
-    # These have multiple slider tracks, one per row. No .slider-background class.
-    # Detect by looking for Qualtrics slider tracks in the section.
+    # Multi-row slider (multiple tracks, one per row)
     qualtrics_slider_info = await page.evaluate("""(sectionId) => {
         const section = document.getElementById(sectionId) || document.querySelector('[id="' + sectionId + '"]');
         if (!section) return null;
         const body = section.querySelector('.QuestionBody') || section;
 
-        // Step 1: Find all slider track elements (class-agnostic + Qualtrics-specific)
+        // Step 1: Find all slider track elements
         const allEls = body.querySelectorAll('*');
         const trackEls = [];
         const seenTracks = new Set();
@@ -1730,9 +1723,9 @@ async def handle_slider(page, section_id, answer, slider_range):
         });
 
         // Fallback: if structural traversal found no labels, try Y-coordinate pairing
-        // Qualtrics often puts labels BELOW tracks as flat siblings
+        // Labels may be below tracks as siblings
         if (rows.length > 0 && rows.every(r => !r.label)) {
-            // Collect all text elements in the body that could be brand labels
+            // Collect all text elements in the body that could be row labels
             const textEls = [];
             body.querySelectorAll('*').forEach(el => {
                 // Only leaf-ish elements (no track/checkbox children)
@@ -1884,7 +1877,7 @@ async def handle_slider(page, section_id, answer, slider_range):
             try:
                 await human_mouse_move(page, tx, ty)
                 await asyncio.sleep(random.uniform(0.05, 0.15))
-                # Mouse down + move + up (drag-like) to trigger Qualtrics slider handler
+                # Mouse down + move + up (drag-like) to trigger slider handler
                 await page.mouse.down()
                 await asyncio.sleep(0.05)
                 await page.mouse.move(tx + random.uniform(-2, 2), ty)
@@ -1894,7 +1887,7 @@ async def handle_slider(page, section_id, answer, slider_range):
             except Exception as e:
                 print(f"  [slider click failed for {row['label'][:25]}: {e}]")
 
-            # Also set value via JS to ensure Qualtrics registers the answer
+            # Also set value via JS to ensure the answer registers
             row_idx = rows.index(row)
             await page.evaluate("""(params) => {
                 const section = document.getElementById(params.sectionId);
@@ -1912,7 +1905,7 @@ async def handle_slider(page, section_id, answer, slider_range):
                         break;
                     }
                 }
-                // Also try Qualtrics internal API
+                // Also try internal survey API if available
                 try {
                     if (window.Qualtrics && window.Qualtrics.SurveyEngine) {
                         var qe = window.Qualtrics.SurveyEngine.getInstance(params.sectionId);
@@ -1923,7 +1916,7 @@ async def handle_slider(page, section_id, answer, slider_range):
             await asyncio.sleep(random.uniform(0.3, 0.8))
         return
 
-    # ── Simple single slider (test server format with .slider-background) ──
+    # Simple single slider
     slider_bg = section.locator(".slider-background").first
     try:
         await slider_bg.scroll_into_view_if_needed(timeout=3000)
@@ -2092,7 +2085,7 @@ async def handle_rank(page, section_id, answer, rank_items):
     """Handle rank-order via drag and drop. Fallback to clicking rank numbers."""
     section = _section(page, section_id)
 
-    # Try dropdown-based ranking (Qualtrics sometimes uses dropdowns for rank)
+    # Try dropdown-based ranking
     selects = section.locator("select")
     select_count = await selects.count()
     if select_count > 0:
@@ -2376,9 +2369,7 @@ async def _launch_chromium(profile):
         extra_http_headers={"Accept-Language": "en-US,en;q=0.9"},
     )
 
-    # Anti-detection: ABSOLUTE MINIMUM — any Object.defineProperty triggers reCAPTCHA Enterprise
-    # Real Chrome (channel="chrome") + headless=False already provides real GPU, plugins, platform, etc.
-    # ONLY remove the webdriver flag — everything else is already correct on real Chrome.
+    # Anti-detection: minimal stealth — only remove the webdriver flag
     await context.add_init_script("""
         delete Object.getPrototypeOf(navigator).webdriver;
     """)
@@ -2416,8 +2407,7 @@ async def run_survey():
         await page.goto(SURVEY_URL)
         await page.wait_for_load_state("networkidle")
 
-        # Wait for reCAPTCHA Enterprise scripts to load (invisible v3 — scores behavior)
-        # Must warm up AFTER scripts load so behavior gets scored
+        # Wait for page scripts to load before warming up
         try:
             await page.wait_for_function(
                 "() => !!window.grecaptcha || !!document.querySelector('script[src*=\"recaptcha\"]')",
@@ -2428,9 +2418,8 @@ async def run_survey():
             pass  # No reCAPTCHA — that's fine
 
         # Human warmup — simulate a real person landing on the page
-        # reCAPTCHA Enterprise v3 scores based on mouse/scroll/time behavior
         await _human_warmup(page)
-        # Extra dwell time — reCAPTCHA v3 penalizes fast bot-like page transitions
+        # Extra dwell time before proceeding
         await asyncio.sleep(random.uniform(1.0, 2.5))
 
         # Solve any visible CAPTCHAs if present on initial page (v2 checkbox style)
@@ -2618,7 +2607,7 @@ async def run_survey():
                 await asyncio.sleep(random.uniform(0.05, 0.15))
                 next_btn = page.locator("#NextButton, #next-button")
                 if await next_btn.count() > 0:
-                    # Snapshot current body text to detect changes (Qualtrics uses AJAX)
+                    # Snapshot current body text to detect page transition
                     try:
                         pre_body = await page.evaluate("() => document.body.innerText.substring(0, 300)")
                     except Exception:
@@ -2656,7 +2645,7 @@ async def run_survey():
                     await dismiss_modals(page)
                     await solve_captchas(page)
 
-                    # Detect stuck splash page — Qualtrics reCAPTCHA Enterprise may block
+                    # Detect stuck splash page
                     try:
                         body_now = await page.evaluate("() => document.body.innerText.substring(0, 300)")
                     except Exception:
@@ -2674,8 +2663,7 @@ async def run_survey():
                         continue
 
                     # Check for validation errors (required questions missed)
-                    # Only count VISIBLE errors with actual text — Qualtrics puts hidden
-                    # .ValidationError divs on every question as placeholders.
+                    # Only count VISIBLE errors with actual text
                     validation_error = page.locator(".ValidationError, .survey-q-err, [class*='error-message']")
                     err_text = ""
                     ve_count = await validation_error.count()
@@ -2696,7 +2684,7 @@ async def run_survey():
                         except Exception:
                             pass
 
-                        # Bot verification failure — reload and warm up again
+                        # Verification failure — reload and retry
                         if "verification failed" in err_text.lower():
                             print("  [Bot verification failed — reloading with more human behavior]")
                             global _captcha_fail_count
@@ -2708,7 +2696,7 @@ async def run_survey():
                                 break
                             await page.goto(SURVEY_URL)
                             await page.wait_for_load_state("networkidle")
-                            # Wait for reCAPTCHA Enterprise to load before warmup
+                            # Wait for page scripts to load before warmup
                             try:
                                 await page.wait_for_function(
                                     "() => !!window.grecaptcha || !!document.querySelector('script[src*=\"recaptcha\"]')",
